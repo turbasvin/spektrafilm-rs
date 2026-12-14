@@ -150,11 +150,6 @@ pub trait ComputeBackend: Send + Sync {
     }
 
     fn name(&self) -> &str;
-
-    /// Human-readable detail (adapter and graphics API for GPU backends).
-    fn description(&self) -> String {
-        self.name().to_string()
-    }
 }
 
 /// All inputs to the GPU-resident film chain. Bundled into a struct so the

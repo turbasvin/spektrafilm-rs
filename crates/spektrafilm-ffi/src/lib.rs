@@ -145,11 +145,25 @@ fn parse_backend(s: Option<&str>) -> Res<BackendKind> {
     }
 }
 
+struct CachedBackend {
+    backend: Arc<dyn ComputeBackend>,
+    name: String,
+}
+
+fn wgpu_backend_name(kind: BackendKind, name: &str, api: wgpu::Backend) -> Res<String> {
+    let name = format!("{name} [{api:?}]");
+    if kind == BackendKind::Metal && api != wgpu::Backend::Metal {
+        return Err(failure(format!(
+            "backend 'metal' requested but wgpu selected: {name}"
+        )));
+    }
+    Ok(name)
+}
+
 /// Backends are created lazily, once per kind, and live for the process:
 /// device creation and shader compilation are the expensive parts.
-fn backend_for(kind: BackendKind) -> Res<Arc<dyn ComputeBackend>> {
-    static BACKENDS: OnceLock<Mutex<HashMap<BackendKind, Arc<dyn ComputeBackend>>>> =
-        OnceLock::new();
+fn backend_for(kind: BackendKind) -> Res<Arc<CachedBackend>> {
+    static BACKENDS: OnceLock<Mutex<HashMap<BackendKind, Arc<CachedBackend>>>> = OnceLock::new();
     let mut map = BACKENDS
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
@@ -158,11 +172,11 @@ fn backend_for(kind: BackendKind) -> Res<Arc<dyn ComputeBackend>> {
         return Ok(b.clone());
     }
 
-    let backend: Arc<dyn ComputeBackend> = match kind {
-        BackendKind::Cpu => Arc::new(CpuBackend),
+    let (backend, name): (Arc<dyn ComputeBackend>, Option<String>) = match kind {
+        BackendKind::Cpu => (Arc::new(CpuBackend), None),
         // f64 must stay on the CPU: the WGSL shaders compute in f32.
-        BackendKind::Auto if F64 => Arc::new(CpuBackend),
-        BackendKind::Auto => Arc::from(spektrafilm_gpu::select_backend()),
+        BackendKind::Auto if F64 => (Arc::new(CpuBackend), None),
+        BackendKind::Auto => (Arc::from(spektrafilm_gpu::select_backend()), None),
         BackendKind::Gpu | BackendKind::Metal => {
             if F64 {
                 return Err(invalid(
@@ -171,17 +185,14 @@ fn backend_for(kind: BackendKind) -> Res<Arc<dyn ComputeBackend>> {
             }
             let gpu = spektrafilm_gpu::wgpu_backend::WgpuBackend::new()
                 .ok_or_else(|| failure("no wgpu GPU adapter available"))?;
-            if kind == BackendKind::Metal && !gpu.description().contains("Metal") {
-                return Err(failure(format!(
-                    "backend 'metal' requested but wgpu selected: {}",
-                    gpu.description()
-                )));
-            }
-            Arc::new(gpu)
+            let name = wgpu_backend_name(kind, gpu.name(), gpu.backend())?;
+            (Arc::new(gpu), Some(name))
         }
     };
-    map.insert(kind, backend.clone());
-    Ok(backend)
+    let name = name.unwrap_or_else(|| backend.name().to_owned());
+    let cached = Arc::new(CachedBackend { backend, name });
+    map.insert(kind, cached.clone());
+    Ok(cached)
 }
 
 // ── Params / profiles / pipeline ────────────────────────────────────────
@@ -483,7 +494,8 @@ pub extern "C" fn sf_last_error() -> *const c_char {
 }
 
 /// Description of the backend that `backend` (NULL/"auto"/"gpu"/"metal"/"cpu")
-/// resolves to, e.g. "wgpu (GPU): Apple M1 [Metal]". NULL on error.
+/// resolves to, e.g. "wgpu (GPU) [Metal]" for an explicit GPU request.
+/// Auto-selected backends have generic names. NULL on error.
 ///
 /// # Safety
 /// `backend` must be NULL or a valid NUL-terminated string.
@@ -492,7 +504,7 @@ pub unsafe extern "C" fn sf_backend_name(backend: *const c_char) -> *const c_cha
     let r = guarded(|| {
         // SAFETY: guaranteed by this function's contract.
         let kind = parse_backend(unsafe { opt_str(backend, "backend") }?.as_deref())?;
-        Ok(backend_for(kind)?.description())
+        Ok(backend_for(kind)?.name.clone())
     });
     match r {
         Ok(s) => return_str(&s),
@@ -576,7 +588,7 @@ pub unsafe extern "C" fn sf_process_file(
         let pipeline = pipeline_for(&data_dir, &film, paper.as_deref(), scan_film, params)?;
         let backend = backend_for(kind)?;
         let image = load_image(&input, input_kind)?;
-        let result = pipeline.process(image, backend.as_ref());
+        let result = pipeline.process(image, backend.backend.as_ref());
         save_image(&result, &output)?;
         Ok((result.width, result.height))
     });
@@ -692,7 +704,7 @@ pub unsafe extern "C" fn sf_process_rgb(
 
         let pipeline = pipeline_for(&data_dir, &film, paper.as_deref(), scan_film, params)?;
         let backend = backend_for(kind)?;
-        let result = pipeline.process(img, backend.as_ref());
+        let result = pipeline.process(img, backend.backend.as_ref());
         Ok(Box::new(SfImage { width: result.width, height: result.height, data: result.data }))
     });
     match r {
@@ -741,8 +753,45 @@ pub unsafe extern "C" fn sf_image_free(img: *mut SfImage) {
 
 #[cfg(test)]
 mod tests {
-    use super::{InputKind, input_kind};
+    use super::{
+        BackendKind, ComputeBackend, CpuBackend, InputKind, input_kind, sf_backend_name,
+        wgpu_backend_name,
+    };
+    use std::ffi::CStr;
     use std::path::Path;
+
+    #[test]
+    fn validates_and_names_explicit_wgpu_backends() {
+        let metal = wgpu_backend_name(BackendKind::Metal, "wgpu (GPU)", wgpu::Backend::Metal);
+        assert!(matches!(metal, Ok(name) if name == "wgpu (GPU) [Metal]"));
+
+        let vulkan = wgpu_backend_name(BackendKind::Gpu, "wgpu (GPU)", wgpu::Backend::Vulkan);
+        assert!(matches!(vulkan, Ok(name) if name == "wgpu (GPU) [Vulkan]"));
+
+        let mismatch = wgpu_backend_name(BackendKind::Metal, "Metal GPU", wgpu::Backend::Vulkan);
+        assert!(matches!(mismatch, Err(err) if err.msg.contains("[Vulkan]")));
+    }
+
+    #[test]
+    fn cpu_backend_name_is_generic() {
+        let name = unsafe { sf_backend_name(c"cpu".as_ptr()) };
+        assert!(!name.is_null());
+        assert_eq!(
+            unsafe { CStr::from_ptr(name) }.to_str().unwrap(),
+            CpuBackend.name()
+        );
+    }
+
+    #[cfg(feature = "precision-f64")]
+    #[test]
+    fn auto_backend_name_is_generic_for_f64() {
+        let name = unsafe { sf_backend_name(std::ptr::null()) };
+        assert!(!name.is_null());
+        assert_eq!(
+            unsafe { CStr::from_ptr(name) }.to_str().unwrap(),
+            CpuBackend.name()
+        );
+    }
 
     #[test]
     fn recognizes_jpeg_input_extensions() {

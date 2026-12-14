@@ -292,7 +292,7 @@ def list_profiles(data_dir=None, precision: Optional[str] = None) -> list:
 
 
 def backend_name(precision: Optional[str] = None, backend: Optional[str] = None) -> str:
-    """Resolved compute backend, e.g. 'wgpu (GPU): Apple M1 [Metal]'."""
+    """Resolved backend, e.g. 'wgpu (GPU) [Metal]' for an explicit GPU request."""
     return _engine(precision).backend_name(backend)
 
 

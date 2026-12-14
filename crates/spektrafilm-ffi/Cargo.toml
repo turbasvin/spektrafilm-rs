@@ -22,4 +22,5 @@ spektrafilm-math.workspace = true
 image.workspace = true
 serde_json.workspace = true
 rayon.workspace = true
+wgpu.workspace = true
 rawler = "0.7"

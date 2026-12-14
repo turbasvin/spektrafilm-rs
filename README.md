@@ -72,7 +72,7 @@ import spectrafilm as sf
 sf.process("in.png", "out.png", film="kodak_portra_400", paper="kodak_endura_premier")
 sf.process("in.png", "out.png", film="kodak_portra_400", precision="f64")   # reference precision
 out = sf.process_array(rgb_uint8_or_float, film="fujifilm_velvia_100", scan_film=True)
-sf.backend_name()   # e.g. "wgpu (GPU): Apple M1 [Metal]"
+sf.backend_name(backend="metal")   # e.g. "wgpu (GPU) [Metal]"
 ```
 
 Run its command-line example with `python scripts/examples/spectrafilm.py process in.png -o out.png --film F --paper P [--precision f64] [--backend metal|cpu]`. For imports, add `scripts/examples` to `PYTHONPATH` (for example, `PYTHONPATH=scripts/examples python -c 'import spectrafilm'`). `backend="metal"` raises instead of silently falling back to the CPU; the f64 library always uses the CPU (unlike the f64 CLI, which still defaults to the GPU unless `SPEKTRAFILM_BACKEND=cpu`). The Python API accepts PNG, JPEG, TIFF or camera RAW (DNG, CRW, NEF, ARW, ORF, … — same RAW decoder as the CLI); `data_dir` defaults to `$SPEKTRAFILM_DATA_DIR` or the repository's `data` directory. Use `multiprocessing` with the `spawn` start method after the GPU has been initialised.
