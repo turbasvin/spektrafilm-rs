@@ -3942,6 +3942,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "spektrafilm-ffi"
+version = "0.1.2"
+dependencies = [
+ "image 0.25.10",
+ "rawler",
+ "rayon",
+ "serde_json",
+ "spektrafilm-core",
+ "spektrafilm-gpu",
+ "spektrafilm-math",
+ "wgpu",
+]
+
+[[package]]
 name = "spektrafilm-gpu"
 version = "0.1.2"
 dependencies = [

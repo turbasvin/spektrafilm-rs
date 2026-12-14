@@ -1,0 +1,26 @@
+[package]
+name = "spektrafilm-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "spektrafilm_ffi"
+crate-type = ["cdylib"]
+
+[features]
+precision-f64 = [
+    "spektrafilm-math/precision-f64",
+    "spektrafilm-core/precision-f64",
+    "spektrafilm-gpu/precision-f64",
+]
+
+[dependencies]
+spektrafilm-core.workspace = true
+spektrafilm-gpu.workspace = true
+spektrafilm-math.workspace = true
+image.workspace = true
+serde_json.workspace = true
+rayon.workspace = true
+wgpu.workspace = true
+rawler = "0.7"

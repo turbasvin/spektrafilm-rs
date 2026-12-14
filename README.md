@@ -46,6 +46,39 @@ Windows builds use the WGSL/wgpu backend by default. The CPU fallback path avoid
 
 WGSL is the default GPU backend and can be selected explicitly with `SPEKTRAFILM_BACKEND=wgpu`. An experimental native CUDA backend can be built with `--features spektrafilm-gpu/cuda-backend` and selected with `SPEKTRAFILM_BACKEND=cuda`. It uses CUDA 12 driver/NVRTC bindings through dynamic loading, so the NVIDIA driver and NVRTC runtime DLLs must be available. Set `SPEKTRAFILM_CUDA_DEVICE=1` (or another zero-based index) to pick a non-default CUDA device. Both GPU paths have a resident preview implementation: front pass, highlight boost, camera diffusion, camera lens blur, halation, DIR couplers, grain, density curves, enlarger diffusion, print/scan spectral reductions, glare, output gamut compression, scanner lens blur, unsharp, and one readback.
 
+## C ABI library
+
+The `spektrafilm-ffi` crate exposes the pipeline as a C-ABI shared library for in-process use from any language that can call C functions or load a shared library. It is not tied to Python. The exported functions and their calling and memory-ownership conventions are documented in `crates/spektrafilm-ffi/src/lib.rs`.
+
+The crate follows the CLI's precision convention: `precision-f64` is a Cargo feature, and the f64 build is copied to a `_f64` name.
+
+```bash
+# f32 — wgpu/Metal (WGSL) GPU backend, CPU fallback
+cargo build --release -p spektrafilm-ffi
+# f64 — reference precision, CPU only
+cargo build --release -p spektrafilm-ffi --features precision-f64
+cp target/release/libspektrafilm_ffi.dylib target/release/libspektrafilm_ffi_f64.dylib
+```
+
+`scripts/build_ffi.sh` builds both libraries (`.so` on Linux, `.dll` on Windows). Build f64 first and copy it before rebuilding f32, since both builds otherwise write the same file name.
+
+### Python `ctypes` example
+
+Python's standard-library `ctypes` can load and call the C ABI. A working Python wrapper/example is provided at `scripts/examples/spectrafilm.py`; it loads the libraries from `$SPEKTRAFILM_LIB_DIR` or `target/release` and can select precision per call (`precision="f64"`), via `set_precision()`, or with `SPEKTRAFILM_PRECISION=f64` (default `f32`). Both libraries can be loaded in one process. numpy is only needed for `process_array`.
+
+```python
+import spectrafilm as sf
+
+sf.process("in.png", "out.png", film="kodak_portra_400", paper="kodak_endura_premier")
+sf.process("in.png", "out.png", film="kodak_portra_400", precision="f64")   # reference precision
+out = sf.process_array(rgb_uint8_or_float, film="fujifilm_velvia_100", scan_film=True)
+sf.backend_name(backend="metal")   # e.g. "wgpu (GPU) [Metal]"
+```
+
+Run its command-line example with `python scripts/examples/spectrafilm.py process in.png -o out.png --film F --paper P [--precision f64] [--backend metal|cpu]`. For imports, add `scripts/examples` to `PYTHONPATH` (for example, `PYTHONPATH=scripts/examples python -c 'import spectrafilm'`). `backend="metal"` raises instead of silently falling back to the CPU; the f64 library always uses the CPU (unlike the f64 CLI, which still defaults to the GPU unless `SPEKTRAFILM_BACKEND=cpu`). The Python API accepts PNG, JPEG, TIFF or camera RAW (DNG, CRW, NEF, ARW, ORF, … — same RAW decoder as the CLI); `data_dir` defaults to `$SPEKTRAFILM_DATA_DIR` or the repository's `data` directory. Use `multiprocessing` with the `spawn` start method after the GPU has been initialised.
+
+The Python example uses `ctypes`; other languages can bind to the same exported C functions directly.
+
 ## Usage
 
 ### GUI

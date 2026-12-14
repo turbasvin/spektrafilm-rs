@@ -94,6 +94,7 @@ fn f32_to_scalars(v: Vec<f32>) -> Vec<spektrafilm_math::precision::Scalar> {
 pub struct WgpuBackend {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    backend: wgpu::Backend,
     /// Cache compiled compute pipelines keyed by shader source pointer.
     /// `&'static str` is fine because all our shader sources come from `include_str!`.
     pipeline_cache: std::sync::Mutex<std::collections::HashMap<usize, CachedPipeline>>,
@@ -171,8 +172,13 @@ impl WgpuBackend {
         Some(Self {
             device,
             queue,
+            backend: adapter_info.backend,
             pipeline_cache: std::sync::Mutex::new(std::collections::HashMap::new()),
         })
+    }
+
+    pub fn backend(&self) -> wgpu::Backend {
+        self.backend
     }
 
     /// Get or compile + cache a pipeline keyed by shader source pointer.
